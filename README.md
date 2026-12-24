@@ -1,3 +1,12 @@
+> **Unofficial Fork Notice:** This is an unofficial fork of [Fossify Clock](https://github.com/FossifyOrg/Clock) by [Fossify](https://www.fossify.org), licensed under GPLv3. All credit for the original app goes to Fossify and its contributors.  
+> **Modifications (Dec 24, 2026, PurpleCrow):**
+> - Persisted skipped upcoming-alarm occurrences across app restarts, reboots, and time changes, and fixed single-weekday repeating alarms to advance by 7 days when skipped.
+> - Fixed deleting a ringing alarm so it immediately stops sound, vibration, and notification, and updated `AlarmService` to handle stop/dismiss/timeout actions even when the alarm row has been deleted (upstream #406).
+> - Serialized alarm scheduling, cancellation, and snoozing under a lock with database re-reads and an `isEnabled` guard in `AlarmService`, preventing switched-off snoozed alarms from ringing.
+> - Added a future trigger buffer when rescheduling repeating alarms on trigger so slightly early `AlarmManager` delivery cannot re-arm the same minute and cause a second ring on fast dismissal (upstream #317).
+> - Persisted concrete target local dates for non-repeating alarms so "tomorrow" alarms do not drift across midnight when rescheduled, and updated their list label to switch to "Today" after midnight (upstream #293).
+> - Fixed `EditAlarmDialog` so editing an existing disabled alarm preserves its disabled state and creating a new alarm defaults to non-repeating instead of copying repeat days from the last saved alarm.
+
 # Fossify Clock
 <img alt="Logo" src="graphics/icon.webp" width="120" />
 
