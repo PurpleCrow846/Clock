@@ -6,6 +6,7 @@
 > - Added a future trigger buffer when rescheduling repeating alarms on trigger so slightly early `AlarmManager` delivery cannot re-arm the same minute and cause a second ring on fast dismissal (upstream #317).
 > - Persisted concrete target local dates for non-repeating alarms so "tomorrow" alarms do not drift across midnight when rescheduled, and updated their list label to switch to "Today" after midnight (upstream #293).
 > - Fixed `EditAlarmDialog` so editing an existing disabled alarm preserves its disabled state and creating a new alarm defaults to non-repeating instead of copying repeat days from the last saved alarm.
+> - Changed the debug build's launcher name from `Clock_debug` to `Clock`.
 
 # Fossify Clock
 <img alt="Logo" src="graphics/icon.webp" width="120" />
