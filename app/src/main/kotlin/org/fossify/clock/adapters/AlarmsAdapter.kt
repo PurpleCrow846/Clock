@@ -13,7 +13,12 @@ import org.fossify.clock.databinding.ItemAlarmBinding
 import org.fossify.clock.extensions.config
 import org.fossify.clock.extensions.dbHelper
 import org.fossify.clock.extensions.getFormattedTime
+import org.fossify.clock.helpers.OneTimeDayLabel
+import org.fossify.clock.helpers.calendarToEpochDay
+import org.fossify.clock.helpers.computeOneTimeAlarmTargetEpochDay
+import org.fossify.clock.helpers.resolveOneTimeDayLabel
 import org.fossify.clock.helpers.updateNonRecurringAlarmDay
+import java.util.Calendar
 import org.fossify.clock.interfaces.ToggleAlarmInterface
 import org.fossify.clock.models.Alarm
 import org.fossify.clock.models.AlarmEvent
@@ -187,6 +192,14 @@ class AlarmsAdapter(
             else -> {
                 updateNonRecurringAlarmDay(alarm)
                 activity.dbHelper.updateAlarm(alarm)
+                if (binding.alarmSwitch.isChecked) {
+                    activity.config.setOneTimeAlarmTargetEpochDay(
+                        alarm.id,
+                        computeOneTimeAlarmTargetEpochDay(alarm.timeInMinutes)
+                    )
+                } else {
+                    activity.config.clearOneTimeAlarmTargetEpochDay(alarm.id)
+                }
                 binding.alarmDays.text = getAlarmSelectedDaysString(
                     alarm = alarm, isEnabled = binding.alarmSwitch.isChecked
                 )
@@ -207,10 +220,16 @@ class AlarmsAdapter(
             }
         }
 
-        return when {
-            !isEnabled -> resources.getString(R.string.not_scheduled)
-            alarm.isToday() -> resources.getString(org.fossify.commons.R.string.today)
-            else -> resources.getString(org.fossify.commons.R.string.tomorrow)
+        val label = resolveOneTimeDayLabel(
+            isEnabled = isEnabled,
+            days = alarm.days,
+            oneTimeTargetEpochDay = activity.config.getOneTimeAlarmTargetEpochDay(alarm.id),
+            todayEpochDay = calendarToEpochDay(Calendar.getInstance()),
+        )
+        return when (label) {
+            OneTimeDayLabel.NOT_SCHEDULED -> resources.getString(R.string.not_scheduled)
+            OneTimeDayLabel.TODAY -> resources.getString(org.fossify.commons.R.string.today)
+            OneTimeDayLabel.TOMORROW -> resources.getString(org.fossify.commons.R.string.tomorrow)
         }
     }
 

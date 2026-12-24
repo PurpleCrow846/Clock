@@ -386,8 +386,16 @@ fun Context.getClosestEnabledAlarmString(callback: (result: String) -> Unit) {
         }
 
         val now = Calendar.getInstance()
+        val appConfig = config
         val nextAlarmList = enabledAlarms
-            .mapNotNull(::getTimeOfNextAlarm)
+            .mapNotNull { alarm ->
+                getTimeOfNextAlarm(
+                    alarm = alarm,
+                    skippedEpochDay = appConfig.getSkippedAlarmEpochDay(alarm.id),
+                    oneTimeTargetEpochDay = appConfig.getOneTimeAlarmTargetEpochDay(alarm.id),
+                    now = now,
+                )
+            }
             .filter { it > now }
 
         val closestAlarmTime = nextAlarmList.minOrNull()

@@ -41,6 +41,8 @@ const val WAS_INITIAL_WIDGET_SET_UP = "was_initial_widget_set_up"
 const val DATA_EXPORT_EXTENSION = ".json"
 const val LAST_DATA_EXPORT_PATH = "last_alarms_export_path"
 const val MIGRATE_FIRST_DAY_OF_WEEK = "migrate_first_day_of_week"
+const val SKIPPED_ALARM_DATES = "skipped_alarm_dates"
+const val ONE_TIME_ALARM_TARGET_DATES = "one_time_alarm_target_dates"
 
 const val TABS_COUNT = 4
 const val EDITED_TIME_ZONE_SEPARATOR = ":"
@@ -273,34 +275,25 @@ fun getAllTimeZones() = arrayListOf(
     MyTimeZone(89, "GMT+13:00 Tongatapu", "Pacific/Tongatapu")
 )
 
-fun getTimeOfNextAlarm(alarm: Alarm): Calendar? {
-    return getTimeOfNextAlarm(alarm.timeInMinutes, alarm.days)
+fun getTimeOfNextAlarm(
+    alarm: Alarm,
+    skippedEpochDay: Long? = null,
+    oneTimeTargetEpochDay: Long? = null,
+    now: Calendar = Calendar.getInstance(),
+    minTriggerMillis: Long = now.timeInMillis,
+): Calendar? {
+    return calculateNextAlarmTime(
+        alarmTimeInMinutes = alarm.timeInMinutes,
+        days = alarm.days,
+        now = now,
+        skippedEpochDay = skippedEpochDay,
+        oneTimeTargetEpochDay = oneTimeTargetEpochDay,
+        minTriggerMillis = minTriggerMillis,
+    )
 }
 
 fun getTimeOfNextAlarm(alarmTimeInMinutes: Int, days: Int): Calendar? {
-    val nextAlarmTime = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, alarmTimeInMinutes / 60)
-        set(Calendar.MINUTE, alarmTimeInMinutes % 60)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }
-
-    return when (days) {
-        TODAY_BIT -> nextAlarmTime // do nothing, alarm is today
-        TOMORROW_BIT -> nextAlarmTime.apply { add(Calendar.DAY_OF_MONTH, 1) }
-        else -> {
-            val now = Calendar.getInstance()
-            repeat(8) {
-                val currentDay = getDayNumber(nextAlarmTime.get(Calendar.DAY_OF_WEEK))
-                if (days.isBitSet(currentDay) && now < nextAlarmTime) {
-                    return nextAlarmTime
-                } else {
-                    nextAlarmTime.add(Calendar.DAY_OF_MONTH, 1)
-                }
-            }
-            null
-        }
-    }
+    return calculateNextAlarmTime(alarmTimeInMinutes = alarmTimeInMinutes, days = days)
 }
 
 fun updateNonRecurringAlarmDay(alarm: Alarm) {

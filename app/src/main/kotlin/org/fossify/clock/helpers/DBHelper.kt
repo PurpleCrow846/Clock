@@ -7,6 +7,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.text.TextUtils
+import org.fossify.clock.extensions.alarmController
 import org.fossify.clock.extensions.cancelAlarmClock
 import org.fossify.clock.extensions.createNewAlarm
 import org.fossify.clock.models.Alarm
@@ -98,8 +99,9 @@ class DBHelper private constructor(
     }
 
     fun deleteAlarms(alarms: ArrayList<Alarm>) {
-        alarms.filter { it.isEnabled }.forEach {
+        alarms.forEach {
             context.cancelAlarmClock(it)
+            context.alarmController.onAlarmDeleted(it.id)
         }
 
         val args = TextUtils.join(", ", alarms.map { it.id.toString() })

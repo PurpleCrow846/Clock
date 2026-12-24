@@ -19,6 +19,7 @@ import org.fossify.clock.extensions.getFormattedTime
 import org.fossify.clock.extensions.handleFullScreenNotificationsPermission
 import org.fossify.clock.extensions.rotateWeekdays
 import org.fossify.clock.helpers.PICK_AUDIO_FILE_INTENT_ID
+import org.fossify.clock.helpers.computeOneTimeAlarmTargetEpochDay
 import org.fossify.clock.helpers.getCurrentDayMinutes
 import org.fossify.clock.helpers.updateNonRecurringAlarmDay
 import org.fossify.clock.models.Alarm
@@ -178,7 +179,9 @@ class EditAlarmDialog(
                         updateNonRecurringAlarmDay(alarm)
 
                         alarm.label = binding.editAlarm.value
-                        alarm.isEnabled = true
+                        if (alarm.id <= 0) {
+                            alarm.isEnabled = true
+                        }
                         alarm.oneShot = false
 
                         var alarmId = alarm.id
@@ -192,6 +195,18 @@ class EditAlarmDialog(
                                 } else {
                                     if (!activity.dbHelper.updateAlarm(alarm)) {
                                         activity.toast(org.fossify.commons.R.string.unknown_error_occurred)
+                                    }
+                                }
+
+                                if (alarmId > 0) {
+                                    activity.config.clearSkippedAlarmEpochDay(alarmId)
+                                    if (alarm.isEnabled && !alarm.isRecurring()) {
+                                        activity.config.setOneTimeAlarmTargetEpochDay(
+                                            alarmId,
+                                            computeOneTimeAlarmTargetEpochDay(alarm.timeInMinutes)
+                                        )
+                                    } else {
+                                        activity.config.clearOneTimeAlarmTargetEpochDay(alarmId)
                                     }
                                 }
 
@@ -209,7 +224,6 @@ class EditAlarmDialog(
         if (alarm.id == 0) {
             activity.config.alarmLastConfig?.let { lastConfig ->
                 alarm.label = lastConfig.label
-                alarm.days = lastConfig.days
                 alarm.soundTitle = lastConfig.soundTitle
                 alarm.soundUri = lastConfig.soundUri
                 alarm.timeInMinutes = lastConfig.timeInMinutes

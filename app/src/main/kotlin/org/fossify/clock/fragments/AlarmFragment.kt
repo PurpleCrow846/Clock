@@ -12,7 +12,6 @@ import org.fossify.clock.databinding.FragmentAlarmBinding
 import org.fossify.clock.dialogs.ChangeAlarmSortDialog
 import org.fossify.clock.dialogs.EditAlarmDialog
 import org.fossify.clock.extensions.alarmController
-import org.fossify.clock.extensions.cancelAlarmClock
 import org.fossify.clock.extensions.config
 import org.fossify.clock.extensions.createNewAlarm
 import org.fossify.clock.extensions.dbHelper
@@ -22,7 +21,6 @@ import org.fossify.clock.extensions.updateWidgets
 import org.fossify.clock.helpers.DEFAULT_ALARM_MINUTES
 import org.fossify.clock.helpers.SORT_BY_ALARM_TIME
 import org.fossify.clock.helpers.SORT_BY_DATE_AND_TIME
-import org.fossify.clock.helpers.getTomorrowBit
 import org.fossify.clock.interfaces.ToggleAlarmInterface
 import org.fossify.clock.models.Alarm
 import org.fossify.clock.models.AlarmEvent
@@ -81,7 +79,6 @@ class AlarmFragment : Fragment(), ToggleAlarmInterface {
             alarmFab.setOnClickListener {
                 val newAlarm = root.context.createNewAlarm(DEFAULT_ALARM_MINUTES, 0)
                 newAlarm.isEnabled = true
-                newAlarm.days = getTomorrowBit()
                 openEditAlarm(newAlarm)
             }
         }
@@ -201,7 +198,7 @@ class AlarmFragment : Fragment(), ToggleAlarmInterface {
         if (alarm.isEnabled) {
             activity.alarmController.scheduleNextOccurrence(alarm = alarm, showToasts = true)
         } else {
-            activity.cancelAlarmClock(alarm)
+            activity.alarmController.cancelAlarm(alarm)
         }
         activity.updateClockTabAlarm()
     }

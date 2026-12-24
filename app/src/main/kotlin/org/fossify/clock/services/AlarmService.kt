@@ -18,6 +18,8 @@ import org.fossify.clock.extensions.dbHelper
 import org.fossify.clock.helpers.ALARM_ID
 import org.fossify.clock.helpers.ALARM_NOTIFICATION_ID
 import org.fossify.clock.helpers.AlarmNotificationHelper
+import org.fossify.clock.helpers.AlarmServiceDecision
+import org.fossify.clock.helpers.decideAlarmServiceAction
 import org.fossify.clock.models.Alarm
 import org.fossify.commons.helpers.SILENT
 import kotlin.time.Duration.Companion.seconds
@@ -38,6 +40,13 @@ class AlarmService : Service() {
 
         const val ACTION_START_ALARM = "org.fossify.clock.START_ALARM"
         const val ACTION_STOP_ALARM = "org.fossify.clock.STOP_ALARM"
+
+        @Volatile
+        private var runningAlarmId: Int? = null
+
+        fun isActive(): Boolean = runningAlarmId != null
+
+        fun isActiveFor(alarmId: Int): Boolean = runningAlarmId == alarmId
     }
 
     private var activeAlarm: Alarm? = null
@@ -60,19 +69,33 @@ class AlarmService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START_ALARM
         val alarmId = intent?.getIntExtra(ALARM_ID, -1) ?: -1
-        val newAlarm = applicationContext.dbHelper.getAlarmWithId(alarmId)
-        if (alarmId == -1 || newAlarm == null) {
-            stopSelfIfIdle()
-            return START_NOT_STICKY
+
+        if (action != ACTION_START_ALARM && action != ACTION_STOP_ALARM) {
+            throw IllegalArgumentException("Unknown action: $action")
         }
 
-        when (action) {
-            ACTION_START_ALARM -> startNewAlarm(newAlarm)
-            ACTION_STOP_ALARM -> stopActiveAlarm(alarmId)
-            else -> throw IllegalArgumentException("Unknown action: $action")
+        val newAlarm = if (action == ACTION_START_ALARM && alarmId != -1) {
+            applicationContext.dbHelper.getAlarmWithId(alarmId)
+        } else {
+            null
         }
 
-        return START_STICKY
+        when (
+            decideAlarmServiceAction(
+                action = action,
+                alarmId = alarmId,
+                alarmExists = newAlarm != null,
+                alarmIsEnabled = newAlarm?.isEnabled == true,
+                startAction = ACTION_START_ALARM,
+                stopAction = ACTION_STOP_ALARM,
+            )
+        ) {
+            AlarmServiceDecision.START_ALARM -> startNewAlarm(newAlarm!!)
+            AlarmServiceDecision.STOP_ACTIVE_ALARM -> stopActiveAlarm(alarmId)
+            AlarmServiceDecision.STOP_SELF_IF_IDLE -> stopSelfIfIdle()
+        }
+
+        return START_NOT_STICKY
     }
 
     private fun startNewAlarm(newAlarm: Alarm) {
@@ -83,6 +106,7 @@ class AlarmService : Service() {
 
         val currentAlarm = activeAlarm
         activeAlarm = newAlarm
+        runningAlarmId = newAlarm.id
 
         if (currentAlarm?.id == newAlarm.id) {
             // No action needed, same alarm
@@ -200,6 +224,8 @@ class AlarmService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        activeAlarm = null
+        runningAlarmId = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopPlayerAndCleanup()
     }

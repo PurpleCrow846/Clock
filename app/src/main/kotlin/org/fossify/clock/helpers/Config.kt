@@ -150,4 +150,59 @@ class Config(context: Context) : BaseConfig(context) {
         set(migrateFirstDayOfWeek) = prefs.edit {
             putBoolean(MIGRATE_FIRST_DAY_OF_WEEK, migrateFirstDayOfWeek)
         }
+
+    @Synchronized
+    fun getSkippedAlarmEpochDay(alarmId: Int): Long? {
+        return decodeEpochDayMap(prefs.getString(SKIPPED_ALARM_DATES, null))[alarmId]
+    }
+
+    @Synchronized
+    fun setSkippedAlarmEpochDay(alarmId: Int, epochDay: Long) {
+        val map = decodeEpochDayMap(prefs.getString(SKIPPED_ALARM_DATES, null))
+        map[alarmId] = epochDay
+        prefs.edit { putString(SKIPPED_ALARM_DATES, encodeEpochDayMap(map)) }
+    }
+
+    @Synchronized
+    fun clearSkippedAlarmEpochDay(alarmId: Int) {
+        val map = decodeEpochDayMap(prefs.getString(SKIPPED_ALARM_DATES, null))
+        if (map.remove(alarmId) != null) {
+            prefs.edit { putString(SKIPPED_ALARM_DATES, encodeEpochDayMap(map)) }
+        }
+    }
+
+    @Synchronized
+    fun pruneStaleSkippedAlarms(todayEpochDay: Long) {
+        val map = decodeEpochDayMap(prefs.getString(SKIPPED_ALARM_DATES, null))
+        val pruned = pruneEpochDayMapBefore(map, todayEpochDay)
+        if (pruned.size != map.size) {
+            prefs.edit { putString(SKIPPED_ALARM_DATES, encodeEpochDayMap(pruned)) }
+        }
+    }
+
+    @Synchronized
+    fun getOneTimeAlarmTargetEpochDay(alarmId: Int): Long? {
+        return decodeEpochDayMap(prefs.getString(ONE_TIME_ALARM_TARGET_DATES, null))[alarmId]
+    }
+
+    @Synchronized
+    fun setOneTimeAlarmTargetEpochDay(alarmId: Int, epochDay: Long) {
+        val map = decodeEpochDayMap(prefs.getString(ONE_TIME_ALARM_TARGET_DATES, null))
+        map[alarmId] = epochDay
+        prefs.edit { putString(ONE_TIME_ALARM_TARGET_DATES, encodeEpochDayMap(map)) }
+    }
+
+    @Synchronized
+    fun clearOneTimeAlarmTargetEpochDay(alarmId: Int) {
+        val map = decodeEpochDayMap(prefs.getString(ONE_TIME_ALARM_TARGET_DATES, null))
+        if (map.remove(alarmId) != null) {
+            prefs.edit { putString(ONE_TIME_ALARM_TARGET_DATES, encodeEpochDayMap(map)) }
+        }
+    }
+
+    @Synchronized
+    fun clearAlarmScheduleState(alarmId: Int) {
+        clearSkippedAlarmEpochDay(alarmId)
+        clearOneTimeAlarmTargetEpochDay(alarmId)
+    }
 }

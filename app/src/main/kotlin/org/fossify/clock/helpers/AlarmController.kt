@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import org.fossify.clock.extensions.cancelAlarmClock
+import org.fossify.clock.extensions.config
 import org.fossify.clock.extensions.dbHelper
 import org.fossify.clock.extensions.setupAlarmClock
 import org.fossify.clock.extensions.showRemainingTimeMessage
@@ -11,11 +12,11 @@ import org.fossify.clock.extensions.updateWidgets
 import org.fossify.clock.models.Alarm
 import org.fossify.clock.models.AlarmEvent
 import org.fossify.clock.services.AlarmService
-import org.fossify.commons.extensions.removeBit
 import org.fossify.commons.extensions.showErrorToast
 import org.fossify.commons.helpers.ensureBackgroundThread
 import org.greenrobot.eventbus.EventBus
 import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Centralized class for handling alarm operations including dismissal, cancellation, scheduling,
@@ -26,66 +27,135 @@ class AlarmController(
     private val db: DBHelper,
     private val bus: EventBus,
 ) {
+    private val scheduleLock = Any()
+    private val recentlyTriggeredUntil = ConcurrentHashMap<Int, Long>()
+
     /**
-     * Reschedules all enabled alarms.
-     * Skips rescheduling one-time alarms that were set for today but whose time has already passed,
-     * and potentially upcoming alarms for today depending on the logic in `scheduleNextOccurrence`.
+     * Reschedules all enabled alarms, preserving persisted skipped occurrences and concrete
+     * one-time alarm target dates.
      */
     fun rescheduleEnabledAlarms() {
-        db.getEnabledAlarms().forEach {
-            // TODO: Skipped upcoming alarms are being *rescheduled* here.
-            if (!it.isToday() || it.timeInMinutes > getCurrentDayMinutes()) {
-                scheduleNextOccurrence(it, false)
+        ensureBackgroundThread {
+            synchronized(scheduleLock) {
+                val now = Calendar.getInstance()
+                val todayEpochDay = calendarToEpochDay(now)
+                context.config.pruneStaleSkippedAlarms(todayEpochDay)
+
+                db.getEnabledAlarms().forEach { alarm ->
+                    val minTriggerMillis = maxOf(
+                        now.timeInMillis,
+                        recentlyTriggeredUntil[alarm.id] ?: 0L
+                    )
+                    scheduleNextAlarmLocked(
+                        alarm = alarm,
+                        showToast = false,
+                        now = now,
+                        minTriggerMillis = minTriggerMillis,
+                        refreshOneTimeTarget = false,
+                    )
+                }
             }
+            notifyObservers()
         }
     }
 
     /**
      * Schedules the next occurrence of the given alarm based on its properties (time, repetition).
+     * Re-reads the alarm from the database under [scheduleLock] so a concurrent disable/delete
+     * cannot be overwritten by a stale schedule.
      *
      * @param alarm The alarm to schedule.
      * @param showToasts If true, a remaining time toast will be shown for the alarm.
      */
     fun scheduleNextOccurrence(alarm: Alarm, showToasts: Boolean = false) {
         ensureBackgroundThread {
-            scheduleNextAlarm(alarm, showToasts)
+            synchronized(scheduleLock) {
+                val freshAlarm = db.getAlarmWithId(alarm.id)
+                if (!shouldScheduleAlarm(freshAlarm)) {
+                    context.cancelAlarmClock(alarm)
+                    context.config.clearAlarmScheduleState(alarm.id)
+                    return@synchronized
+                }
+
+                // Explicit user/app scheduling clears any previously skipped occurrence
+                // and refreshes the concrete target date for non-repeating alarms.
+                context.config.clearSkippedAlarmEpochDay(freshAlarm!!.id)
+                scheduleNextAlarmLocked(
+                    alarm = freshAlarm,
+                    showToast = showToasts,
+                    refreshOneTimeTarget = true,
+                )
+            }
             notifyObservers()
         }
     }
 
     /**
+     * Cancels a scheduled alarm and clears its persisted skip/target-date state under [scheduleLock].
+     */
+    fun cancelAlarm(alarm: Alarm) {
+        ensureBackgroundThread {
+            synchronized(scheduleLock) {
+                context.cancelAlarmClock(alarm)
+                context.config.clearAlarmScheduleState(alarm.id)
+                recentlyTriggeredUntil.remove(alarm.id)
+            }
+            notifyObservers()
+        }
+    }
+
+    /**
+     * Stops any active ringing/snoozed instance of a deleted alarm and clears its state.
+     */
+    fun onAlarmDeleted(alarmId: Int) {
+        synchronized(scheduleLock) {
+            context.config.clearAlarmScheduleState(alarmId)
+            recentlyTriggeredUntil.remove(alarmId)
+        }
+        if (AlarmService.isActiveFor(alarmId)) {
+            sendIntentToService(AlarmService.ACTION_STOP_ALARM, alarmId)
+        }
+        bus.post(AlarmEvent.Stopped(alarmId))
+    }
+
+    /**
      * Skips (cancels) the *next scheduled occurrence* of an alarm before it rings.
-     * If the alarm is repeating, it cancels the upcoming alert and schedules the *following*
-     * occurrence based on repetition rules. If the alarm is a one-time alarm, it cancels and
-     * disables or deletes it.
+     * If the alarm is repeating, it persists the skipped occurrence date so app restarts,
+     * reboots, and time changes do not re-arm it, and schedules the following occurrence
+     * (including +7 days for single-weekday repeating alarms).
+     * If the alarm is a one-time alarm, it cancels and disables or deletes it.
      *
      * @param alarmId The ID of the upcoming alarm trigger to skip/cancel.
      */
     fun skipNextOccurrence(alarmId: Int) {
         ensureBackgroundThread {
-            val alarm = db.getAlarmWithId(alarmId) ?: return@ensureBackgroundThread
-            context.cancelAlarmClock(alarm)
+            synchronized(scheduleLock) {
+                val alarm = db.getAlarmWithId(alarmId) ?: return@synchronized
+                context.cancelAlarmClock(alarm)
 
-            // Schedule the *next* occurrence based on the original repeating schedule.
-            if (alarm.isRecurring()) {
-                // TODO: This is a bit of a hack. Skipped alarms should be tracked properly.
-                val todayBitmask = getTodayBit()
-                if (alarm.days and todayBitmask != 0) {
-                    // If there are other days set, schedule based on those remaining days.
-                    val remainingDays = alarm.days.removeBit(todayBitmask)
-                    if (remainingDays > 0) {
-                        val alarmForScheduling = alarm.copy(days = remainingDays)
-                        scheduleNextAlarm(alarmForScheduling)
-                    } else {
-                        // Today was the ONLY weekday set. Skipping it means no weekdays are left.
-                        // TODO: But does this mean the alarm won't be scheduled for next week?
+                if (alarm.isRecurring()) {
+                    val now = Calendar.getInstance()
+                    val existingSkip = context.config.getSkippedAlarmEpochDay(alarm.id)
+                    val currentNext = calculateNextAlarmTime(
+                        alarmTimeInMinutes = alarm.timeInMinutes,
+                        days = alarm.days,
+                        now = now,
+                        skippedEpochDay = existingSkip,
+                    )
+                    if (currentNext != null) {
+                        val skippedEpochDay = calendarToEpochDay(currentNext)
+                        context.config.setSkippedAlarmEpochDay(alarm.id, skippedEpochDay)
+                        scheduleNextAlarmLocked(
+                            alarm = alarm,
+                            showToast = false,
+                            now = now,
+                            refreshOneTimeTarget = false,
+                        )
                     }
                 } else {
-                    // Not scheduled for today anyway, just reschedule the alarm.
-                    scheduleNextAlarm(alarm)
+                    context.config.clearAlarmScheduleState(alarm.id)
+                    disableOrDeleteOneTimeAlarm(alarm)
                 }
-            } else {
-                disableOrDeleteOneTimeAlarm(alarm)
             }
 
             notifyObservers()
@@ -94,21 +164,44 @@ class AlarmController(
 
     /**
      * Handles the triggering of an alarm.
-     * If the alarm is repeating, it schedules the next occurrence immediately.
-     * Then, it starts the service for sounding the alarm.
+     * Verifies the alarm still exists and is enabled under [scheduleLock], reschedules the next
+     * occurrence of repeating alarms with a future buffer so slightly early AlarmManager delivery
+     * cannot re-arm the same minute, and starts [AlarmService].
      *
      * @param alarmId The ID of the alarm that was triggered.
      */
     fun onAlarmTriggered(alarmId: Int) {
         ensureBackgroundThread {
-            // Reschedule the next occurrence right away
-            val alarm = db.getAlarmWithId(alarmId) ?: return@ensureBackgroundThread
-            if (alarm.isRecurring()) {
-                scheduleNextOccurrence(alarm)
-            }
-        }
+            val shouldStart = synchronized(scheduleLock) {
+                val alarm = db.getAlarmWithId(alarmId)
+                if (!shouldScheduleAlarm(alarm)) {
+                    if (alarm != null) {
+                        context.cancelAlarmClock(alarm)
+                    }
+                    return@synchronized false
+                }
 
-        sendIntentToService(AlarmService.ACTION_START_ALARM, alarmId)
+                val now = Calendar.getInstance()
+                val minNextTriggerMillis = now.timeInMillis + TRIGGER_RESCHEDULE_BUFFER_MILLIS
+                recentlyTriggeredUntil[alarmId] = minNextTriggerMillis
+
+                if (alarm!!.isRecurring()) {
+                    scheduleNextAlarmLocked(
+                        alarm = alarm,
+                        showToast = false,
+                        now = now,
+                        minTriggerMillis = minNextTriggerMillis,
+                        refreshOneTimeTarget = false,
+                    )
+                }
+                true
+            }
+
+            if (shouldStart) {
+                sendIntentToService(AlarmService.ACTION_START_ALARM, alarmId)
+            }
+            notifyObservers()
+        }
     }
 
     /**
@@ -121,7 +214,7 @@ class AlarmController(
     /**
      * Dismisses an alarm that is currently ringing or has just finished ringing.
      *
-     * - Stops the alarm sound/vibration service.
+     * - Stops the alarm sound/vibration service (even if the alarm was already deleted).
      * - If the alarm is *not* repeating, it is cancelled in the system scheduler and then
      * disabled or deleted via [disableOrDeleteOneTimeAlarm].
      *
@@ -132,12 +225,13 @@ class AlarmController(
         bus.post(AlarmEvent.Stopped(alarmId))
 
         ensureBackgroundThread {
-            val alarm = db.getAlarmWithId(alarmId)
-
-            // We don't reschedule alarms here.
-            if (alarm != null && !alarm.isRecurring()) {
-                context.cancelAlarmClock(alarm)
-                disableOrDeleteOneTimeAlarm(alarm)
+            synchronized(scheduleLock) {
+                val alarm = db.getAlarmWithId(alarmId)
+                if (alarm != null && !alarm.isRecurring()) {
+                    context.cancelAlarmClock(alarm)
+                    context.config.clearAlarmScheduleState(alarm.id)
+                    disableOrDeleteOneTimeAlarm(alarm)
+                }
             }
 
             notifyObservers()
@@ -148,8 +242,8 @@ class AlarmController(
      * Snoozes an alarm that is currently ringing.
      *
      * - Stops the alarm sound/vibration service.
-     * - Schedules the alarm to ring again after [snoozeMinutes] using [setupAlarmClock]
-     *   with a calculated future trigger time.
+     * - Under [scheduleLock], re-reads the alarm and only schedules the snooze if the alarm
+     *   still exists and is enabled.
      *
      * @param alarmId The ID of the alarm to snooze.
      * @param snoozeMinutes The number of minutes from now until the alarm should ring again.
@@ -159,14 +253,20 @@ class AlarmController(
         bus.post(AlarmEvent.Stopped(alarmId))
 
         ensureBackgroundThread {
-            val alarm = db.getAlarmWithId(alarmId)
-            // TODO: This works but it is very rudimentary. Snoozed alarms are not being tracked.
-            if (alarm != null) {
+            synchronized(scheduleLock) {
+                val alarm = db.getAlarmWithId(alarmId)
+                if (!shouldScheduleAlarm(alarm)) {
+                    if (alarm != null) {
+                        context.cancelAlarmClock(alarm)
+                    }
+                    return@synchronized
+                }
+
                 val triggerTimeMillis = Calendar.getInstance()
                     .apply { add(Calendar.MINUTE, snoozeMinutes) }
                     .timeInMillis
 
-                context.setupAlarmClock(alarm = alarm, triggerTimeMillis = triggerTimeMillis)
+                context.setupAlarmClock(alarm = alarm!!, triggerTimeMillis = triggerTimeMillis)
             }
 
             notifyObservers()
@@ -193,13 +293,53 @@ class AlarmController(
         }
     }
 
-    private fun scheduleNextAlarm(alarm: Alarm, showToast: Boolean = false) {
-        val triggerTimeMillis = getTimeOfNextAlarm(alarm)?.timeInMillis ?: return
+    private fun scheduleNextAlarmLocked(
+        alarm: Alarm,
+        showToast: Boolean = false,
+        now: Calendar = Calendar.getInstance(),
+        minTriggerMillis: Long = now.timeInMillis,
+        refreshOneTimeTarget: Boolean = false,
+    ) {
+        val config = context.config
+        val skippedEpochDay = config.getSkippedAlarmEpochDay(alarm.id)
+        var oneTimeTargetEpochDay: Long? = null
+
+        if (!alarm.isRecurring()) {
+            oneTimeTargetEpochDay = if (refreshOneTimeTarget) {
+                computeOneTimeAlarmTargetEpochDay(alarm.timeInMinutes, now).also {
+                    config.setOneTimeAlarmTargetEpochDay(alarm.id, it)
+                }
+            } else {
+                config.getOneTimeAlarmTargetEpochDay(alarm.id)
+            }
+        } else {
+            config.clearOneTimeAlarmTargetEpochDay(alarm.id)
+        }
+
+        val nextAlarm = calculateNextAlarmTime(
+            alarmTimeInMinutes = alarm.timeInMinutes,
+            days = alarm.days,
+            now = now,
+            skippedEpochDay = skippedEpochDay,
+            oneTimeTargetEpochDay = oneTimeTargetEpochDay,
+            minTriggerMillis = minTriggerMillis,
+        )
+
+        if (nextAlarm == null) {
+            context.cancelAlarmClock(alarm)
+            return
+        }
+
+        if (!alarm.isRecurring() && oneTimeTargetEpochDay == null) {
+            // Persist resolved concrete date for legacy TODAY_BIT/TOMORROW_BIT alarms
+            config.setOneTimeAlarmTargetEpochDay(alarm.id, calendarToEpochDay(nextAlarm))
+        }
+
+        val triggerTimeMillis = nextAlarm.timeInMillis
         context.setupAlarmClock(alarm = alarm, triggerTimeMillis = triggerTimeMillis)
 
         if (showToast) {
-            val now = Calendar.getInstance()
-            val triggerInMillis = triggerTimeMillis - now.timeInMillis
+            val triggerInMillis = triggerTimeMillis - Calendar.getInstance().timeInMillis
             context.showRemainingTimeMessage(triggerInMillis)
         }
     }
@@ -210,6 +350,10 @@ class AlarmController(
     }
 
     private fun sendIntentToService(action: String, alarmId: Int) {
+        if (action == AlarmService.ACTION_STOP_ALARM && !AlarmService.isActive()) {
+            return
+        }
+
         try {
             val serviceIntent = Intent(context, AlarmService::class.java).apply {
                 this.action = action
