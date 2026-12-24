@@ -92,6 +92,7 @@ class AlarmService : Service() {
         ) {
             AlarmServiceDecision.START_ALARM -> startNewAlarm(newAlarm!!)
             AlarmServiceDecision.STOP_ACTIVE_ALARM -> stopActiveAlarm(alarmId)
+            AlarmServiceDecision.STOP_SELF_AFTER_FOREGROUND -> stopSelfAfterForegroundIfIdle()
             AlarmServiceDecision.STOP_SELF_IF_IDLE -> stopSelfIfIdle()
         }
 
@@ -214,6 +215,17 @@ class AlarmService : Service() {
         increaseVolumeHandler.removeCallbacksAndMessages(null)
         autoDismissHandler.removeCallbacksAndMessages(null)
         resetVolumeToInitialValue()
+    }
+
+    private fun stopSelfAfterForegroundIfIdle() {
+        if (activeAlarm == null) {
+            startForeground(
+                ALARM_NOTIFICATION_ID,
+                notificationHelper.buildFallbackForegroundNotification()
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun stopSelfIfIdle() {

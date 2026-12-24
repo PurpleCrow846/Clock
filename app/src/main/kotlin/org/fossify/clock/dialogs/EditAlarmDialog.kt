@@ -187,7 +187,7 @@ class EditAlarmDialog(
                         var alarmId = alarm.id
                         activity.handleFullScreenNotificationsPermission { granted ->
                             if (granted) {
-                                if (alarm.id == 0) {
+                                if (alarm.id <= 0) {
                                     alarmId = activity.dbHelper.insertAlarm(alarm)
                                     if (alarmId == -1) {
                                         activity.toast(org.fossify.commons.R.string.unknown_error_occurred)

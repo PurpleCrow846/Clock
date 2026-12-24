@@ -77,9 +77,11 @@ class AlarmController(
                     return@synchronized
                 }
 
-                // Explicit user/app scheduling clears any previously skipped occurrence
+                // Explicit user/app scheduling clears any previously skipped occurrence,
+                // clears any recent-trigger suppression (e.g. user edited time to 1 min from now),
                 // and refreshes the concrete target date for non-repeating alarms.
                 context.config.clearSkippedAlarmEpochDay(freshAlarm!!.id)
+                recentlyTriggeredUntil.remove(freshAlarm.id)
                 scheduleNextAlarmLocked(
                     alarm = freshAlarm,
                     showToast = showToasts,
@@ -99,6 +101,10 @@ class AlarmController(
                 context.cancelAlarmClock(alarm)
                 context.config.clearAlarmScheduleState(alarm.id)
                 recentlyTriggeredUntil.remove(alarm.id)
+            }
+            if (AlarmService.isActiveFor(alarm.id)) {
+                sendIntentToService(AlarmService.ACTION_STOP_ALARM, alarm.id)
+                bus.post(AlarmEvent.Stopped(alarm.id))
             }
             notifyObservers()
         }
@@ -132,6 +138,7 @@ class AlarmController(
             synchronized(scheduleLock) {
                 val alarm = db.getAlarmWithId(alarmId) ?: return@synchronized
                 context.cancelAlarmClock(alarm)
+                recentlyTriggeredUntil.remove(alarm.id)
 
                 if (alarm.isRecurring()) {
                     val now = Calendar.getInstance()

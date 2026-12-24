@@ -86,6 +86,32 @@ class AlarmNotificationHelper(private val context: Context) {
             .build()
     }
 
+
+    /**
+     * Builds a minimal silent foreground notification used only to satisfy Android's
+     * startForegroundService() contract when an alarm was disabled or deleted before
+     * AlarmService.onStartCommand() ran.
+     */
+    fun buildFallbackForegroundNotification(): Notification {
+        val channelId = ALARM_NOTIFICATION_CHANNEL_ID
+        val channel = NotificationChannel(
+            channelId,
+            context.getString(org.fossify.commons.R.string.alarm),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            setBypassDnd(true)
+            setSound(null, null)
+        }
+        context.notificationManager.createNotificationChannel(channel)
+
+        return NotificationCompat.Builder(context, channelId)
+            .setContentTitle(context.getString(org.fossify.commons.R.string.alarm))
+            .setSmallIcon(R.drawable.ic_alarm_vector)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .build()
+    }
+
     /**
      * Creates the missed alarm notification channel.
      */

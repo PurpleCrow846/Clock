@@ -134,8 +134,10 @@ class IntentHandlerActivity : SimpleActivity() {
 
             if (existingAlarm != null && !existingAlarm.isEnabled) {
                 existingAlarm.isEnabled = true
+                dbHelper.updateAlarmEnabledState(existingAlarm.id, true)
                 startAlarm(existingAlarm)
                 finish()
+                return
             }
         }
 

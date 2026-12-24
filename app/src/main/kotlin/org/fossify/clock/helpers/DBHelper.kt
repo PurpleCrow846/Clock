@@ -99,14 +99,16 @@ class DBHelper private constructor(
     }
 
     fun deleteAlarms(alarms: ArrayList<Alarm>) {
-        alarms.forEach {
-            context.cancelAlarmClock(it)
-            context.alarmController.onAlarmDeleted(it.id)
-        }
+        if (alarms.isEmpty()) return
 
         val args = TextUtils.join(", ", alarms.map { it.id.toString() })
         val selection = "$ALARMS_TABLE_NAME.$COL_ID IN ($args)"
         mDb.delete(ALARMS_TABLE_NAME, selection, null)
+
+        alarms.forEach {
+            context.cancelAlarmClock(it)
+            context.alarmController.onAlarmDeleted(it.id)
+        }
     }
 
     fun getAlarmWithId(id: Int) = getAlarms().firstOrNull { it.id == id }

@@ -10,6 +10,7 @@ const val TRIGGER_RESCHEDULE_BUFFER_MILLIS = 120_000L
 enum class AlarmServiceDecision {
     START_ALARM,
     STOP_ACTIVE_ALARM,
+    STOP_SELF_AFTER_FOREGROUND,
     STOP_SELF_IF_IDLE,
 }
 
@@ -120,7 +121,7 @@ fun decideAlarmServiceAction(
             if (alarmId != -1 && alarmExists && alarmIsEnabled) {
                 AlarmServiceDecision.START_ALARM
             } else {
-                AlarmServiceDecision.STOP_SELF_IF_IDLE
+                AlarmServiceDecision.STOP_SELF_AFTER_FOREGROUND
             }
         }
 

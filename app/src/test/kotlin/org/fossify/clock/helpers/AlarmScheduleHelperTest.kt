@@ -137,7 +137,7 @@ class AlarmScheduleHelperTest {
             startAction = "START",
             stopAction = "STOP",
         )
-        assertEquals(AlarmServiceDecision.STOP_SELF_IF_IDLE, disabledDecision)
+        assertEquals(AlarmServiceDecision.STOP_SELF_AFTER_FOREGROUND, disabledDecision)
 
         val deletedDecision = decideAlarmServiceAction(
             action = "START",
@@ -147,7 +147,7 @@ class AlarmScheduleHelperTest {
             startAction = "START",
             stopAction = "STOP",
         )
-        assertEquals(AlarmServiceDecision.STOP_SELF_IF_IDLE, deletedDecision)
+        assertEquals(AlarmServiceDecision.STOP_SELF_AFTER_FOREGROUND, deletedDecision)
 
         val enabledDecision = decideAlarmServiceAction(
             action = "START",
@@ -268,6 +268,95 @@ class AlarmScheduleHelperTest {
         assertEquals(
             OneTimeDayLabel.NOT_SCHEDULED,
             resolveOneTimeDayLabel(false, TODAY_BIT, 20445L, 20445L)
+        )
+    }
+
+    @Test
+    fun skipMidnightCrossingUpcomingAlarmRecordsTomorrowsDateAndSurvivesMidnightPrune() {
+        // Monday 2026-12-21 at 23:55 UTC: upcoming notification for Tuesday 00:05 alarm (Mon+Tue+Wed)
+        val mon2355 = cal(2026, 12, 21, 23, 55)
+        val days = MONDAY_BIT or TUESDAY_BIT or WEDNESDAY_BIT
+
+        val currentNext = calculateNextAlarmTime(
+            alarmTimeInMinutes = 5,
+            days = days,
+            now = mon2355,
+        )
+        assertNotNull(currentNext)
+        assertEquals(22, currentNext!!.get(Calendar.DAY_OF_MONTH))
+
+        val skippedEpochDay = calendarToEpochDay(currentNext)
+        assertEquals(calendarToEpochDay(mon2355) + 1L, skippedEpochDay)
+
+        // Next scheduled occurrence must skip Tuesday 00:05 and target Wednesday 00:05
+        val afterSkip = calculateNextAlarmTime(
+            alarmTimeInMinutes = 5,
+            days = days,
+            now = mon2355,
+            skippedEpochDay = skippedEpochDay,
+        )
+        assertNotNull(afterSkip)
+        assertEquals(23, afterSkip!!.get(Calendar.DAY_OF_MONTH))
+
+        // After midnight (Tuesday 00:01): pruning before Tuesday must KEEP Tuesday's skip!
+        val tue0001 = cal(2026, 12, 22, 0, 1)
+        val prunedOnTue = pruneEpochDayMapBefore(mapOf(1 to skippedEpochDay), calendarToEpochDay(tue0001))
+        assertEquals(skippedEpochDay, prunedOnTue[1])
+
+        val rescheduledOnTue = calculateNextAlarmTime(
+            alarmTimeInMinutes = 5,
+            days = days,
+            now = tue0001,
+            skippedEpochDay = prunedOnTue[1],
+        )
+        assertNotNull(rescheduledOnTue)
+        assertEquals(23, rescheduledOnTue!!.get(Calendar.DAY_OF_MONTH))
+    }
+
+    @Test
+    fun editedAlarmOneMinuteFromNowFiresWithoutBufferSuppression() {
+        // User edits a daily alarm at 07:00:10 to fire at 07:01:00 (minTriggerMillis == now)
+        val now = cal(2026, 12, 21, 7, 0, 10)
+        val next = calculateNextAlarmTime(
+            alarmTimeInMinutes = 7 * 60 + 1,
+            days = MONDAY_BIT or TUESDAY_BIT,
+            now = now,
+            minTriggerMillis = now.timeInMillis,
+        )
+        assertNotNull(next)
+        assertEquals(21, next!!.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, next.get(Calendar.HOUR_OF_DAY))
+        assertEquals(1, next.get(Calendar.MINUTE))
+    }
+
+    @Test
+    fun alarmServiceStopActionWithInvalidIdUsesStopSelfIfIdle() {
+        val decision = decideAlarmServiceAction(
+            action = "STOP",
+            alarmId = -1,
+            alarmExists = false,
+            alarmIsEnabled = false,
+            startAction = "START",
+            stopAction = "STOP",
+        )
+        assertEquals(AlarmServiceDecision.STOP_SELF_IF_IDLE, decision)
+    }
+
+    @Test
+    fun legacyOneTimeAlarmWithoutPersistedTargetFallsBackToDaysBit() {
+        val mon1000 = cal(2026, 12, 21, 10, 0)
+        val next = calculateNextAlarmTime(
+            alarmTimeInMinutes = 11 * 60,
+            days = TODAY_BIT,
+            now = mon1000,
+            oneTimeTargetEpochDay = null,
+        )
+        assertNotNull(next)
+        assertEquals(21, next!!.get(Calendar.DAY_OF_MONTH))
+        assertEquals(11, next.get(Calendar.HOUR_OF_DAY))
+        assertEquals(
+            OneTimeDayLabel.TODAY,
+            resolveOneTimeDayLabel(true, TODAY_BIT, null, calendarToEpochDay(mon1000))
         )
     }
 }
