@@ -9,6 +9,7 @@
 > - Changed the debug build's launcher name from `Clock_debug` to `Clock`.
 > **Modifications (December 25, 2026, PurpleCrow):**
 > - Added opt-in `RELEASE_APP_ID_SUFFIX` Gradle property support and enabled resource shrinking for publishing R8-optimized, non-debuggable release APKs.
+> - Kept the Commons `AlarmSound` model, and the Commons contact `Email`, `Address`, `Event`, and `IM` models, so Gson can still read saved alarm sounds and local contact details after R8 minification.
 
 # Fossify Clock
 <img alt="Logo" src="graphics/icon.webp" width="120" />
