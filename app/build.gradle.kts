@@ -72,7 +72,12 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
+            val releaseAppIdSuffix = providers.gradleProperty("RELEASE_APP_ID_SUFFIX").orNull
+            if (!releaseAppIdSuffix.isNullOrEmpty()) {
+                applicationIdSuffix = releaseAppIdSuffix
+            }
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

@@ -7,6 +7,8 @@
 > - Persisted concrete target local dates for non-repeating alarms so "tomorrow" alarms do not drift across midnight when rescheduled, and updated their list label to switch to "Today" after midnight (upstream #293).
 > - Fixed `EditAlarmDialog` so editing an existing disabled alarm preserves its disabled state and creating a new alarm defaults to non-repeating instead of copying repeat days from the last saved alarm.
 > - Changed the debug build's launcher name from `Clock_debug` to `Clock`.
+> **Modifications (December 25, 2026, PurpleCrow):**
+> - Added opt-in `RELEASE_APP_ID_SUFFIX` Gradle property support and enabled resource shrinking for publishing R8-optimized, non-debuggable release APKs.
 
 # Fossify Clock
 <img alt="Logo" src="graphics/icon.webp" width="120" />
